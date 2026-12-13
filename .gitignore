@@ -12,14 +12,12 @@ __pycache__/
 
 # Local data, outputs and weights
 /local/
-/data/*/*
-!/data/*/.gitkeep
+/data/processed/*
+/data/output/*
+!/data/processed/.gitkeep
+!/data/output/.gitkeep
 /models/*
 !/models/.gitkeep
-*.parquet
-*.jsonl
-*.csv
-!cc_share.csv
 *.pkl
 *.joblib
 *.onnx
