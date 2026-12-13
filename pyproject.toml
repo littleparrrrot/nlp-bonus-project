@@ -4,10 +4,13 @@ version = "0.1.0"
 requires-python = ">=3.12"
 dependencies = [
     "catboost>=1.2.10",
+    "huggingface-hub>=2.7.0",
     "numpy>=2.5.5",
+    "onnxruntime>=1.32.0",
     "pandas>=3.1.2",
     "pyarrow>=26.0.1",
     "scikit-learn>=1.10.0",
+    "tokenizers>=0.23.3",
 ]
 
 [dependency-groups]
