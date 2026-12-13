@@ -4,21 +4,43 @@
 
 По тексту документа определяем, написал ли его человек (0) или LLM (1). Переписанная или пересказанная моделью страница получает метку 1. Цель проекта — проверить, насколько хорошо детектор распознаёт тексты новых генераторов, и оценить долю генераций в вебе.
 
-**Текущий этап.** На CPU проверен исходный бейзлайн организаторов. Следующий шаг — подготовить независимую оценку и измерить, насколько легко отличить классы только по длине и оформлению.
+## Структура проекта
+
+```text
+data/
+├── input/           Исходные файлы организаторов и новые исходные корпуса
+├── processed/       Подготовленные документы, разбиения и кеши признаков
+└── output/          Предсказания, метрики и результаты экспериментов
+models/              Обученные модели, векторизаторы и пороги
+official/            Неизменённые скрипты организаторов
+├── baseline_tfidf.py
+└── evaluate.py
+src/                 Основной код проекта
+├── data/            Чтение и подготовка данных
+│   └── prepare_public.py
+├── features/        Извлечение признаков из текста
+├── models/          Алгоритмы обучения и прогнозирования
+└── pipelines/       Сценарии, объединяющие подготовку, признаки и модели
+.python-version      Версия Python для uv
+pyproject.toml       Прямые зависимости
+uv.lock              Зафиксированные версии зависимостей
+```
+
+Сейчас в `src/` реализована подготовка публичной выборки. Пакеты для признаков, моделей и сценариев подготовлены для следующих этапов. Данные, результаты и веса остаются локально. Git сохраняет структуру этих каталогов через `.gitkeep`.
 
 ## Быстрый старт
 
 Проверено на Windows с Python 3.12.10 и uv. GPU и CUDA не нужны. В PyCharm выберите интерпретатор `.venv\Scripts\python.exe`. Команды выполняются из корня проекта в PowerShell.
 
-После клонирования положите в корень три файла из раздачи организаторов. В Git они не входят.
+После клонирования положите в `data/input/` три файла из раздачи организаторов. В Git они не входят.
 
 | Файл | Назначение |
 |---|---|
 | public.parquet | Размеченные документы с полями id, text, label, generator, lang, length, url |
 | sample_input.jsonl | 20 примеров входа, все id входят в public |
 | sample_predictions.csv | Образец формата ответа |
-| baseline_tfidf.py | Обучение и запуск символьного TF-IDF с логистической регрессией |
-| evaluate.py | Официальный расчёт метрик и доверительных интервалов |
+| official/baseline_tfidf.py | Обучение и запуск символьного TF-IDF с логистической регрессией |
+| official/evaluate.py | Официальный расчёт метрик и доверительных интервалов |
 
 ### Установка и получение весов бейзлайна
 
@@ -26,14 +48,13 @@
 
 ```powershell
 uv sync --locked
-New-Item -ItemType Directory -Force artifacts
-uv run baseline_tfidf.py train --public public.parquet --model artifacts/baseline.pkl
+uv run --locked official/baseline_tfidf.py train --public data/input/public.parquet --model models/baseline.pkl
 ```
 
 ### Разметка одной командой
 
 ```powershell
-uv run --offline baseline_tfidf.py predict --model artifacts/baseline.pkl --input sample_input.jsonl --output artifacts/sample.csv
+uv run --locked --offline official/baseline_tfidf.py predict --model models/baseline.pkl --input data/input/sample_input.jsonl --output data/output/sample.csv
 ```
 
 Для другого файла замените пути после `--input` и `--output`. Вход — JSONL в UTF-8 со строковыми полями `id` и `text`. Выход — CSV с заголовком `id,score,pred`, ровно одна строка на id. Чем выше конечное число score, тем вероятнее генерация. Бейзлайн использует первые 10 000 символов, символьные n-граммы длины 2–4 и выдаёт 1 при score ≥ порогу из файла модели.
@@ -41,9 +62,9 @@ uv run --offline baseline_tfidf.py predict --model artifacts/baseline.pkl --inpu
 ### Проверка на всей публичной выборке
 
 ```powershell
-uv run python -c "import pandas as pd; pd.read_parquet('public.parquet', columns=['id','text']).to_json('artifacts/public.jsonl', orient='records', lines=True, force_ascii=False)"
-uv run --offline baseline_tfidf.py predict --model artifacts/baseline.pkl --input artifacts/public.jsonl --output artifacts/public.csv
-uv run evaluate.py --labels public.parquet --predictions artifacts/public.csv --out artifacts/metrics.json
+uv run --locked python -m src.data.prepare_public
+uv run --locked --offline official/baseline_tfidf.py predict --model models/baseline.pkl --input data/processed/public.jsonl --output data/output/public.csv
+uv run --locked official/evaluate.py --labels data/input/public.parquet --predictions data/output/public.csv --out data/output/metrics.json
 ```
 
 **Как читать результат.** Бейзлайн выбирает порог по F1 на 20% public, затем заново обучается на всех 4 113 документах. Поэтому этот прогон проверяет работоспособность пайплайна. Его метрики завышают ожидаемое качество на новых данных.

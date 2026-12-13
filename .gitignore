@@ -11,9 +11,11 @@ __pycache__/
 !.env.example
 
 # Local data, outputs and weights
-data/
-artifacts/
-models/
+/local/
+/data/*/*
+!/data/*/.gitkeep
+/models/*
+!/models/.gitkeep
 *.parquet
 *.jsonl
 *.csv
