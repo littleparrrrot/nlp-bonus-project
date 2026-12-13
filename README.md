@@ -1,40 +1,42 @@
 # Детектор сгенерированных веб-текстов
 
-Бонусный проект по NLP для ЦУ × GigaChat. Определяем по тексту страницы, написана ли она человеком (0) или сгенерирована либо переписана моделью (1)
+Проект по NLP для ЦУ × GigaChat. LinearSVC по тексту страницы определяет, написал её человек (`0`) или сгенерировала либо переписала языковая модель (`1`)
 
 [Отчёт](REPORT.md) | [Датасет](data/input/pilot.jsonl) | [Карточка данных](data/input/pilot.md) | [Промпты](data/input/prompts.md) | [Доли в Common Crawl](cc_share.csv)
 
-## Разметка закрытой выборки
+## Запуск с готовыми весами
 
-Проверено на Windows, Python 3.12.10, Intel Core i5-12450H и 16 ГБ RAM. Нужны CPU и uv. GPU, CUDA, ключи и внешние API для разметки не требуются. На 3 000 страницах процессам Python понадобилось около 281 МиБ рабочей памяти. Команды выполняются из корня проекта
+Команды выполняются из корня проекта. Для запуска нужны uv и Python 3.12.10. Модель работает на CPU без CUDA и внешних API. Проверено на Windows с Intel Core i5-12450H и 16 ГБ оперативной памяти
 
-### 1. Установить зависимости
+Установка зависимостей
 
 ```powershell
 uv sync --locked
 ```
 
-### 2. Проверить веса
-
-Готовые [веса и векторизаторы](models/detector.joblib) лежат в репозитории. После клонирования переходите к шагу 3. Размер файла 9 163 311 байт. SHA-256 проверенной версии `ada2a06a934f66a1d5d064d839954d7860e0c3a741e0b65c303eab624b2195b3`
-
-Если файла нет, следующая команда создаст его из `data/input/public.parquet` без скачивания моделей. При наличии готовых весов пропустите этот шаг. Обучение с подбором порога заняло 31,6 с
-
-```powershell
-uv run --locked --offline python -m src.pipelines.train_final
-```
-
-### 3. Получить прогноз одной командой
+Разметка файла `input.jsonl`
 
 ```powershell
 uv run --locked --offline python predict.py --input input.jsonl --output predictions.csv
 ```
 
-Входной файл JSONL в UTF-8 содержит по одной записи с полями `id` и `text` на строку. Выходной CSV содержит `id,score,pred`. Сохраняем строковый id и порядок входа. Чем выше score, тем вероятнее генерация. Это значение решающей функции LinearSVC, оно может быть отрицательным. Порог хранится вместе с векторизаторами и классификатором. Другой путь к весам можно передать через `--model`
+На входе JSONL в UTF-8. Каждая строка содержит строковый `id` и текст `text`. На выходе CSV с колонками `id,score,pred` в исходном порядке. Чем выше `score`, тем вероятнее генерация. Если `score` не ниже порога, `pred` равен `1`
 
-[predict.py](predict.py) читает по 128 документов. Детектор использует первые 10 000 символов текста. Для прогноза не нужны сведения о языке, URL или генераторе
+[predict.py](predict.py) читает по 128 документов. Для прогноза используются только первые 10 000 символов текста
 
-## Проверка на примере и public
+[Классификатор, векторизаторы и порог](models/detector.joblib) входят в репозиторий. Путь к другому файлу весов можно указать через `--model`
+
+SHA-256 файла весов из репозитория `ada2a06a934f66a1d5d064d839954d7860e0c3a741e0b65c303eab624b2195b3`
+
+## Обучение
+
+Команда заново обучает [модель](src/models/detector.py) на `data/input/public.parquet` и перезаписывает `models/detector.joblib`. [Обучение с подбором порога](src/pipelines/train_final.py) заняло 31,6 с
+
+```powershell
+uv run --locked --offline python -m src.pipelines.train_final
+```
+
+## Проверка на примерах и public
 
 ```powershell
 uv run --locked --offline python predict.py --input data/input/sample_input.jsonl --output data/output/final_sample.csv
@@ -43,26 +45,24 @@ uv run --locked --offline python predict.py --input data/processed/public.jsonl 
 uv run --locked --offline python official/evaluate.py --labels data/input/public.parquet --predictions data/output/final_public.csv --out data/output/final_metrics.json
 ```
 
-После подбора порога по F1 на валидации модель переобучена на всех 4 113 документах. Поэтому PR-AUC и F1, равные 1,0 при этой самопроверке, не оценивают перенос на новые тексты. На 617 отложенных страницах до переобучения PR-AUC составил 0,8952, F1 равен 0,8040
+Финальная модель обучена на всех 4 113 документах public, поэтому PR-AUC и F1 на этих же данных равны 1,0. Для сравнения методов в [отчёте](REPORT.md) каждый документ оценивала модель, которая не видела его при обучении
 
-Повторные прогнозы на примере и public совпали, id сохранились без дублей, все оценки конечны. Проверены пустая строка, один символ, Unicode и 650 000 символов. На первых 3 000 строках public запуск в новом процессе занял 11,23 с. Сумма пиков рабочих наборов Python и запускающего процесса равна 280,2 МиБ. При замере OMP_NUM_THREADS, OPENBLAS_NUM_THREADS и MKL_NUM_THREADS равнялись 1
+При повторном запуске все `id`, оценки и метки совпали. Отдельно проверены пустая строка, один символ, Unicode и текст из 650 000 символов. Разметка первых 3 000 страниц public заняла 11,23 с. Суммарная пиковая память процессов составила 280,2 МиБ при `OMP_NUM_THREADS=1`, `OPENBLAS_NUM_THREADS=1` и `MKL_NUM_THREADS=1`
 
-## Воспроизведение исследования
+## Эксперименты
 
-Исходные данные находятся в `data/input/`, кеши в `data/processed/`, прогнозы и метрики в `data/output/`. Модули в `src/data` готовят данные, `src/features` вычисляет признаки, `src/models` содержит модели, `src/pipelines` отвечает за обучение. Скрипты организаторов оставлены в `official/`
+Исходные данные лежат в `data/input/`, кеши в `data/processed/`, прогнозы и метрики в `data/output/`. Парный корпус собирается из [сохранённых ответов](data/input/responses.jsonl) командой `uv run --locked python -m src.data.prepare_pilot`
 
-После установки окружения выберите ядро .venv в PyCharm. Выполняйте ноутбуки по порядку сверху вниз. Для первой загрузки замороженных моделей и архивов нужен интернет. Используем seed 0. Чтобы пересобрать парный корпус, выполните `uv run --locked python -m src.data.prepare_pilot`. Ответы сервисов уже сохранены в [responses.jsonl](data/input/responses.jsonl)
+Ноутбуки запускаются в окружении `.venv` с `seed = 0`. Для первой загрузки моделей и архивов Common Crawl нужен интернет
 
-| Ноутбук | Что проверяем |
+| Ноутбук | Содержание |
 |---|---|
-| [01](notebooks/01_eda.ipynb) | Повторы, языки, длина, оформление |
-| [02](notebooks/02_baseline.ipynb) | Разбиение и базовые методы. Пересчёт через `uv run --locked python -m src.pipelines.train_baseline` |
-| [03](notebooks/03_features.ipynb) | Лексика, пунктуация и структура |
-| [04](notebooks/04_models.ipynb) | Линейные модели, бустинг, исключение генераторов |
-| [05](notebooks/05_embeddings.ipynb) | MiniLM, E5, парный корпус и блендинг |
-| [06](notebooks/06_judge.ipynb) | Локальный SmolLM2. Для пересчёта задайте `recalculate = True` |
-| [07](notebooks/07_common_crawl.ipynb) | Годовые срезы. Команда `uv run --locked python -m src.data.common_crawl` создаёт cc_share.csv |
-| [08](notebooks/08_robustness.ipynb) | Перефразирование, жанры и разбор ошибок |
-| [09](notebooks/09_public.ipynb) | Таблица для отчёта. Требует результатов 05 и 06. Прогнозы и интервалы сохраняются в data/output/oof |
-
-В [сценарии обучения](src/pipelines/train_final.py) и [эксперименте Common Crawl](src/data/common_crawl.py) используется один [детектор](src/models/detector.py). Для Common Crawl обучаем его только на train, чтобы оценить ошибки на отложенных данных
+| [01. Анализ данных](notebooks/01_eda.ipynb) | Дубликаты, языки, длина и оформление |
+| [02. Базовые модели](notebooks/02_baseline.ipynb) | Разбиение и сравнение с моделью по длине. Пересчёт через `uv run --locked python -m src.pipelines.train_baseline` |
+| [03. Признаки](notebooks/03_features.ipynb) | Лексика, пунктуация и структура текста |
+| [04. Сравнение моделей](notebooks/04_models.ipynb) | Линейные модели и бустинг |
+| [05. Эмбеддинги](notebooks/05_embeddings.ipynb) | MiniLM, E5, парный корпус, блендинг и проверка на новых генераторах |
+| [06. LLM-судья](notebooks/06_judge.ipynb) | SmolLM2. Для повторного расчёта используется `recalculate = True` |
+| [07. Common Crawl](notebooks/07_common_crawl.ipynb) | Доля генераций по годам, языкам и сайтам. Файл `cc_share.csv` создаёт команда `uv run --locked python -m src.data.common_crawl` |
+| [08. Устойчивость](notebooks/08_robustness.ipynb) | Перефразирование, жанры и разбор ошибок |
+| [09. Метрики на public](notebooks/09_public.ipynb) | Использует результаты 05 и 06. Прогнозы и доверительные интервалы сохраняются в `data/output/oof/` |
