@@ -1,0 +1,25 @@
+.idea/
+.venv/
+.uv-cache/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.ipynb_checkpoints/
+.env
+.env.*
+!.env.example
+
+# Local data, outputs and weights
+data/
+artifacts/
+models/
+*.parquet
+*.jsonl
+*.csv
+!cc_share.csv
+*.pkl
+*.joblib
+*.onnx
+*.safetensors
+*.gguf
