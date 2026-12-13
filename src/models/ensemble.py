@@ -2,6 +2,7 @@ import numpy as np
 import pandas as pd
 from catboost import CatBoostClassifier
 from scipy.sparse import hstack
+from scipy.special import expit
 from sklearn.ensemble import HistGradientBoostingClassifier
 from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.linear_model import LogisticRegression
@@ -19,6 +20,11 @@ def blend(logreg, boosting, weight):
     return (1 - weight) * logreg + weight * boosting
 
 
+def svm_scores(x, y, new_x, c=1.0, class_weight="balanced"):
+    model = LinearSVC(C=c, class_weight=class_weight, dual=True, random_state=0, max_iter=5000)
+    return model.fit(x, y).decision_function(new_x)
+
+
 def model_scores(train, documents, features, methods):
     y = train.label
     scores = pd.DataFrame(index=documents.index)
@@ -26,22 +32,30 @@ def model_scores(train, documents, features, methods):
     vectorizer = baseline[:-1]
     chars = vectorizer.fit_transform(train.text)
     new_chars = vectorizer.transform(documents.text)
-    classifier = baseline[-1].fit(chars, y)
-    scores["logreg"] = classifier.predict_proba(new_chars)[:, 1]
+    if "svm_search" not in methods:
+        classifier = baseline[-1].fit(chars, y)
+        scores["logreg"] = classifier.predict_proba(new_chars)[:, 1]
 
-    if "svm" in methods:
-        svm = LinearSVC(class_weight="balanced", dual=True, random_state=0, max_iter=5000)
-        scores["svm"] = svm.fit(chars, y).decision_function(new_chars)
+    if "svm" in methods or "svm_search" in methods:
+        scores["svm"] = svm_scores(chars, y, new_chars)
+    if "svm_search" in methods:
+        for c, weight in [(0.25, "balanced"), (4, "balanced"), (1, None), (4, None)]:
+            scores[f"C={c}, {weight}"] = svm_scores(chars, y, new_chars, c, weight)
 
     x = features.loc[train.index]
     new_x = features.loc[documents.index]
-    if "words" in methods:
+    if "words" in methods or "svm_search" in methods:
         words = TfidfVectorizer(ngram_range=(1, 2), min_df=3, max_features=100000, sublinear_tf=True)
         word_train = words.fit_transform(train.text.str[:MAX_CHARS])
         word_new = words.transform(documents.text.str[:MAX_CHARS])
-        model = LogisticRegression(alpha=0.25, class_weight="balanced", max_iter=2000)
-        model.fit(hstack([chars, word_train]), y)
-        scores["words"] = model.predict_proba(hstack([new_chars, word_new]))[:, 1]
+        both = hstack([chars, word_train], format="csr")
+        new_both = hstack([new_chars, word_new], format="csr")
+        if "svm_search" in methods:
+            scores["svm + words"] = svm_scores(both, y, new_both)
+        else:
+            model = LogisticRegression(alpha=0.25, class_weight="balanced", max_iter=2000)
+            model.fit(both, y)
+            scores["words"] = model.predict_proba(new_both)[:, 1]
 
     if "combined" in methods:
         scaler = StandardScaler().fit(x)
@@ -68,17 +82,19 @@ def compare(train, val, test, features, methods):
         scores = model_scores(train, pd.concat([val, test]), features, methods)
     grid = pd.DataFrame(index=pd.Index(np.arange(11) / 10, name="weight"))
     weights = {}
+    base = "svm" if "svm_search" in methods else "logreg"
+    base_scores = expit(scores[base]) if base == "svm" else scores[base]
     for name in ("hist", "catboost"):
         if name not in methods:
             continue
         grid[name] = [
-            average_precision_score(val.label, blend(scores.loc[val.index, "logreg"],
+            average_precision_score(val.label, blend(base_scores.loc[val.index],
                                                      scores.loc[val.index, name], w))
             for w in grid.index
         ]
-        key = f"logreg + {name}"
+        key = f"{base} + {name}"
         weights[key] = grid[name].idxmax()
-        scores[key] = blend(scores.logreg, scores[name], weights[key])
+        scores[key] = blend(base_scores, scores[name], weights[key])
 
     rows = []
     for name, score in scores.items():
